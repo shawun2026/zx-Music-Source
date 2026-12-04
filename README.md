@@ -30,12 +30,12 @@ https://raw.githubusercontent.com/shawun2026/zx-Music-Source/main/Audiomack.js
 
 ## Cookie 配置（解锁高音质）
 ## QQ音乐
-1/ 打开 https://y.qq.com ，右上角登录（QQ 或微信扫码）
-2/ 登录后按 F12
-3/ 切到 Network（网络）标签
-4/ 刷新一下页面，在请求列表里点任意一条发往 u.y.qq.com 或 c.y.qq.com 的请求（筛框里输 y.qq.com 就能过滤出来）
-5/ 右侧 Headers → 往下找 Request Headers → Cookie
-6/ 右键那一整串 → 复制
+1、 打开 https://y.qq.com ，右上角登录（QQ 或微信扫码）
+2、 登录后按 F12
+3、 切到 Network（网络）标签
+4、 刷新一下页面，在请求列表里点任意一条发往 u.y.qq.com 或 c.y.qq.com 的请求（筛框里输 y.qq.com 就能过滤出来）
+5、 右侧 Headers → 往下找 Request Headers → Cookie
+6、 右键那一整串 → 复制
 
 ## 网易云音乐
 1/ 打开 https://music.163.com ，右上角登录（扫码最快，手机网易云扫一下）
