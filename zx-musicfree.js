@@ -1478,7 +1478,7 @@ function toCtx(item, quality, deadline) {
 }
 
 module.exports = {
-    platform: '杰翔音乐源',
+    platform: '泽晞音乐源',
     version: '1.0.0',
     author: 'IrisCode',
     description:
