@@ -36,10 +36,6 @@ https://cdn.jsdelivr.net/gh/shawun2026/zx-Music-Source@main/Audiomack.js
 
 下载本仓库里的 `.js` 文件，插件管理 → 从本地文件安装。
 
-## 更新
-
-改完代码把 `version` 抬高一档（如 `1.0.1` → `1.0.2`）再 push，应用里点「更新插件」即可。版本号不动的话桌面版不会拉新。
-
 ## 说明
 
 - 两个插件只用 MusicFree 内置模块（`axios` / `crypto-js`），无需打包
