@@ -30,6 +30,8 @@ https://cdn.jsdelivr.net/gh/shawun2026/zx-Music-Source@main/zx-musicfree.js
 https://cdn.jsdelivr.net/gh/shawun2026/zx-Music-Source@main/Audiomack.js
 ```
 
+> jsDelivr 的 `@main` 是移动别名，边缘缓存最长 12 小时。刚 push 完它可能还在发旧版，需要立刻生效就用上面的 raw 链接。
+
 ### 本地文件安装
 
 下载本仓库里的 `.js` 文件，插件管理 → 从本地文件安装。
