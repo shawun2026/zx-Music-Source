@@ -1485,7 +1485,7 @@ module.exports = {
         '移植自 [杰翔音乐源](https://github.com/haonanren118/jiexiang-Music-Source) v2.4.8。\n\n' +
         '聚合 QQ音乐 / 网易云 / 酷我 / 酷狗 / 咪咕 五平台，每平台一条多后端优先级池：' +
         '并发竞价、自动降级音质与后端、拦截试听片段、失败兜底到酷狗同曲。',
-    srcUrl: '',
+    srcUrl: 'https://raw.githubusercontent.com/shawun2026/zx-Music-Source/main/zx-musicfree.js',
     supportedSearchType: ['music'],
     userVariables: [
         { key: 'tx_cookie', name: 'QQ音乐 Cookie', hint: '可选。填 uin/skey 等，解锁会员音质；不填也能播普通音质' },

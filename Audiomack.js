@@ -593,6 +593,7 @@ module.exports = {
         '封面统一取 600px JPEG，加载快、兼容性好。\n\n' +
         'Audiomack 本身不提供歌词，插件自动从 LRCLIB 与网易云音乐匹配歌词（优先带时间轴的 LRC，网易云命中时附带翻译）。\n\n' +
         '音源直接取自 Audiomack 官方接口，标准音质与 HQ 音质可选。少数带厂牌版权的曲目会因地区版权或 Plus 会员限制无法播放，遇到时会给出提示。',
+    srcUrl: 'https://raw.githubusercontent.com/shawun2026/zx-Music-Source/main/Audiomack.js',
     supportedSearchType: ['music', 'album', 'artist', 'playlist'],
 
     async search(query, page, type) {
