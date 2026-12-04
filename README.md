@@ -23,14 +23,9 @@ https://raw.githubusercontent.com/shawun2026/zx-Music-Source/main/zx-musicfree.j
 https://raw.githubusercontent.com/shawun2026/zx-Music-Source/main/Audiomack.js
 ```
 
-国内网络拉 raw 慢的话，把域名换成 jsDelivr：
-
-```
-https://cdn.jsdelivr.net/gh/shawun2026/zx-Music-Source@main/zx-musicfree.js
-https://cdn.jsdelivr.net/gh/shawun2026/zx-Music-Source@main/Audiomack.js
-```
-
-> jsDelivr 的 `@main` 是移动别名，边缘缓存最长 12 小时。刚 push 完它可能还在发旧版，需要立刻生效就用上面的 raw 链接。
+> **只用 raw 链接。** jsDelivr 的 `@main` 是移动别名，边缘缓存最长 12 小时；更关键的是 MusicFree 安卓版会把安装链接当作后续的更新地址，一旦用 jsDelivr 装，之后每次更新都要落后半天。本仓库已不再提供 jsDelivr 链接。
+>
+> 如果之前用 jsDelivr 装过，插件名会停留在旧版（`杰翔音乐源`），需要先卸载再按上面的 raw 链接重装。
 
 ### 本地文件安装
 
