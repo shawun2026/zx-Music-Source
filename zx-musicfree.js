@@ -1056,7 +1056,7 @@ async function lyricByName(title, artist) {
 async function lyricWy(item) {
     const r = await lyricWyId(String(item.mid));
     if (r) return r;
-    return lyricByName(item.title, item.artist);
+    return lyricByName(baseTitle(item), item.artist);
 }
 
 async function lyricKw(item) {
@@ -1080,7 +1080,7 @@ async function lyricKw(item) {
             if (rawLrc) return { rawLrc };
         }
     } catch (e) {}
-    return lyricByName(item.title, item.artist);
+    return lyricByName(baseTitle(item), item.artist);
 }
 
 async function lyricTx(item) {
@@ -1100,7 +1100,7 @@ async function lyricTx(item) {
             return { rawLrc: String(lrc), translation: tr && /\[\d\d:/.test(tr) ? String(tr) : undefined };
         }
     } catch (e) {}
-    return lyricByName(item.title, item.artist);
+    return lyricByName(baseTitle(item), item.artist);
 }
 
 async function lyricKg(item) {
@@ -1122,7 +1122,7 @@ async function lyricKg(item) {
             if (txt && /\[\d\d:/.test(txt)) return { rawLrc: txt };
         }
     } catch (e) {}
-    return lyricByName(item.title, item.artist);
+    return lyricByName(baseTitle(item), item.artist);
 }
 
 async function lyricMg(item) {
@@ -1132,8 +1132,660 @@ async function lyricMg(item) {
             if (typeof txt === 'string' && /\[\d\d:/.test(txt)) return { rawLrc: txt };
         }
     } catch (e) {}
-    return lyricByName(item.title, item.artist);
+    return lyricByName(baseTitle(item), item.artist);
 }
+
+/* ==================================================================
+ * 5.5 专辑 / 歌手 / 歌单
+ *     每个平台各自实现「搜索 + 详情」，能用的才写，不可用的返回空
+ * ================================================================== */
+
+const SRC_TAG = { tx: 'tx', wy: 'wy', kw: 'kw', kg: 'kg', mg: 'mg' };
+
+// 单曲标题加来源前缀；rawTitle 保留原名给歌词/兜底用
+function tagSong(it) {
+    if (!it || !it.id) return it;
+    if (it.rawTitle) return it;
+    return Object.assign({}, it, { rawTitle: it.title, title: '[' + (SRC_TAG[it.src] || it.src) + '] ' + it.title });
+}
+
+const baseTitle = (it) => (it && (it.rawTitle || it.title)) || '';
+
+// 各平台结果轮转交错，同页去重
+function interleave(buckets) {
+    const data = [];
+    const seen = {};
+    let i = 0;
+    let added = true;
+    while (added) {
+        added = false;
+        for (const b of buckets) {
+            if (i < b.length) {
+                const it = b[i];
+                added = true;
+                if (it && it.id && !seen[it.id]) {
+                    seen[it.id] = 1;
+                    data.push(it);
+                }
+            }
+        }
+        i += 1;
+    }
+    return data;
+}
+
+/* ---------------- QQ ---------------- */
+
+async function searchTxAlbum(query, page) {
+    const d = await get(
+        'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=' + encodeURIComponent(query) + '&t=8&format=json&p=' + page + '&n=' + PAGE_SIZE,
+        { timeout: 7000, headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' } }
+    );
+    const list = (d && d.data && d.data.album && d.data.album.list) || [];
+    return list
+        .filter((a) => a && a.albumMID)
+        .map((a) => ({
+            id: 'tx_album_' + a.albumMID,
+            title: clean(a.albumName),
+            artist: clean(a.singerName),
+            artwork: 'https://y.gtimg.cn/music/photo_new/T002R300x300M000' + a.albumMID + '.jpg',
+            date: a.publicTime ? String(a.publicTime).slice(0, 10) : undefined,
+            worksNum: toInt(a.songCount || a.songnum, 0),
+            src: 'tx',
+            mid: a.albumMID,
+        }));
+}
+
+async function searchTxArtist(query, page) {
+    const d = await get(
+        'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=' + encodeURIComponent(query) + '&t=9&format=json&p=' + page + '&n=' + PAGE_SIZE,
+        { timeout: 7000, headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' } }
+    );
+    const list = (d && d.data && d.data.singer && d.data.singer.list) || [];
+    return list
+        .filter((a) => a && a.singerMID)
+        .map((a) => ({
+            id: 'tx_artist_' + a.singerMID,
+            name: clean(a.singerName),
+            avatar: a.singerPic || 'https://y.gtimg.cn/music/photo_new/T001R300x300M000' + a.singerMID + '.jpg',
+            worksNum: toInt(a.songNum, 0),
+            src: 'tx',
+            mid: a.singerMID,
+        }));
+}
+
+function mapTxSong(s) {
+    if (!s) return null;
+    const mid = s.songmid || s.mid;
+    if (!mid) return null;
+    const singer = Array.isArray(s.singer)
+        ? s.singer.map((x) => x && (x.name || x.title)).filter(Boolean).join(' / ')
+        : clean(s.singername);
+    const album = s.album || {};
+    return {
+        id: 'tx_' + mid,
+        title: clean(s.songname || s.name || s.title),
+        artist: singer,
+        album: clean(s.albumname || album.name),
+        duration: toInt(s.interval, 0),
+        artwork: s.albummid || album.mid ? 'https://y.gtimg.cn/music/photo_new/T002R300x300M000' + (s.albummid || album.mid) + '.jpg' : undefined,
+        src: 'tx',
+        mid,
+        albumMid: s.albummid || album.mid || '',
+        songId: String(s.songid || s.id || ''),
+    };
+}
+
+async function txAlbumSongs(mid, page) {
+    const d = await get(
+        'https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg?albummid=' + encodeURIComponent(mid) + '&format=json&platform=yqq',
+        { timeout: 7000, headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' } }
+    );
+    const list = (d && d.data && d.data.list) || [];
+    const songs = list.map(mapTxSong).filter(Boolean).map(tagSong);
+    return { isEnd: true, musicList: songs, albumItem: { worksNum: songs.length } };
+}
+
+async function txArtistSongs(mid, page) {
+    const begin = (page - 1) * 30;
+    const body = {
+        comm: { ct: 24, cv: 0 },
+        singer: { method: 'GetSingerSongList', param: { singerMid: mid, begin, num: 30, order: 1 }, module: 'musichall.song_list_server' },
+    };
+    const d = await get('https://u.y.qq.com/cgi-bin/musicu.fcg?data=' + encodeURIComponent(JSON.stringify(body)), {
+        timeout: 7000,
+        headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' },
+    });
+    const list = (d && d.singer && d.singer.data && d.singer.data.songList) || [];
+    const songs = list
+        .map((x) => mapTxSong(x && (x.songInfo || x)))
+        .filter(Boolean)
+        .map(tagSong);
+    return { isEnd: list.length < 30, data: songs };
+}
+
+/* ---------------- 网易云 ---------------- */
+
+async function wyCloud(query, type, page) {
+    const offset = (page - 1) * PAGE_SIZE;
+    const d = await get(
+        'https://interface.music.163.com/api/cloudsearch/pc?s=' +
+            encodeURIComponent(query) +
+            '&type=' +
+            type +
+            '&limit=' +
+            PAGE_SIZE +
+            '&offset=' +
+            offset,
+        { timeout: 7000, headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Cookie: wyCookieStr() } }
+    );
+    return (d && d.code === 200 && d.result) || null;
+}
+
+async function searchWyAlbum(query, page) {
+    const r = await wyCloud(query, 10, page);
+    const list = (r && r.albums) || [];
+    return list.map((a) => ({
+        id: 'wy_album_' + a.id,
+        title: clean(a.name),
+        artist: clean(a.artist && a.artist.name),
+        artwork: a.picUrl ? String(a.picUrl).replace('http://', 'https://') : undefined,
+        worksNum: toInt(a.size, 0),
+        src: 'wy',
+        mid: String(a.id),
+    }));
+}
+
+async function searchWyArtist(query, page) {
+    const r = await wyCloud(query, 100, page);
+    const list = (r && r.artists) || [];
+    return list.map((a) => ({
+        id: 'wy_artist_' + a.id,
+        name: clean(a.name),
+        avatar: a.picUrl ? String(a.picUrl).replace('http://', 'https://') : undefined,
+        worksNum: toInt(a.musicSize, 0),
+        description: clean(a.briefDesc || ''),
+        src: 'wy',
+        mid: String(a.id),
+    }));
+}
+
+async function searchWyPlaylist(query, page) {
+    const r = await wyCloud(query, 1000, page);
+    const list = (r && r.playlists) || [];
+    return list.map((p) => ({
+        id: 'wy_playlist_' + p.id,
+        title: clean(p.name),
+        artist: clean(p.creator && p.creator.nickname),
+        artwork: p.coverImgUrl ? String(p.coverImgUrl).replace('http://', 'https://') : undefined,
+        worksNum: toInt(p.trackCount, 0),
+        playCount: toInt(p.playCount, 0),
+        createAt: toInt(p.createTime, 0),
+        src: 'wy',
+        mid: String(p.id),
+    }));
+}
+
+function mapWySong(s) {
+    if (!s || !s.id) return null;
+    const ar = s.ar || s.artists || [];
+    const al = s.al || s.album || {};
+    return {
+        id: 'wy_' + s.id,
+        title: clean(s.name),
+        artist: Array.isArray(ar) ? ar.map((x) => x && x.name).filter(Boolean).join(' / ') : '',
+        album: clean(al.name),
+        duration: Math.round(toInt(s.dt || s.duration, 0) / 1000),
+        artwork: al.picUrl ? String(al.picUrl).replace('http://', 'https://') : undefined,
+        src: 'wy',
+        mid: String(s.id),
+        albumId: String(al.id || ''),
+    };
+}
+
+async function wyAlbumSongs(mid) {
+    const d = await get('https://music.163.com/api/v1/album/' + encodeURIComponent(mid), {
+        timeout: 7000,
+        headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Cookie: wyCookieStr() },
+    });
+    const songs = (d && d.songs) || [];
+    return { isEnd: true, musicList: songs.map(mapWySong).filter(Boolean).map(tagSong), albumItem: { worksNum: songs.length } };
+}
+
+async function wyArtistSongs(mid, page) {
+    const offset = (page - 1) * 50;
+    const d = await get(
+        'https://music.163.com/api/v1/artist/songs?id=' + encodeURIComponent(mid) + '&limit=50&offset=' + offset,
+        { timeout: 7000, headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Cookie: wyCookieStr() } }
+    );
+    const songs = (d && d.songs) || [];
+    return { isEnd: songs.length < 50, data: songs.map(mapWySong).filter(Boolean).map(tagSong) };
+}
+
+async function wyPlaylistSongs(mid, page) {
+    const d = await get('https://music.163.com/api/v6/playlist/detail?id=' + encodeURIComponent(mid) + '&n=1000&s=8', {
+        timeout: 7000,
+        headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Cookie: wyCookieStr() },
+    });
+    const pl = (d && d.playlist) || {};
+    const ids = (pl.trackIds || []).map((x) => x.id).filter(Boolean);
+    const start = (page - 1) * 100;
+    const slice = ids.slice(start, start + 100);
+    if (!slice.length) return { isEnd: true, musicList: [] };
+    const s = await get('https://music.163.com/api/song/detail?ids=' + encodeURIComponent(JSON.stringify(slice)), {
+        timeout: 7000,
+        headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Cookie: wyCookieStr() },
+    });
+    const songs = (s && s.songs) || [];
+    return {
+        isEnd: start + 100 >= ids.length,
+        musicList: songs.map(mapWySong).filter(Boolean).map(tagSong),
+        playlistItem: page === 1 ? { worksNum: ids.length, description: clean(pl.description || ''), playCount: toInt(pl.playCount, 0) } : undefined,
+    };
+}
+
+/* ---------------- 酷我 ---------------- */
+
+async function kwSearch(query, ft, page, rn) {
+    const url =
+        'http://search.kuwo.cn/r.s?all=' +
+        encodeURIComponent(query) +
+        '&ft=' +
+        ft +
+        '&pn=' +
+        (page - 1) +
+        '&rn=' +
+        (rn || PAGE_SIZE) +
+        '&rformat=json&encoding=utf8&client=kt&vipver=1&mobi=1';
+    const data = await get(url, { timeout: 7000, headers: { 'User-Agent': UA_M, Referer: 'http://www.kuwo.cn/' }, transformResponse: [(d) => d] });
+    return kuwoLoose(data) || {};
+}
+
+async function searchKwAlbum(query, page) {
+    const d = await kwSearch(query, 'album', page);
+    const list = d.albumlist || [];
+    return list.map((a) => ({
+        id: 'kw_album_' + a.albumid,
+        title: clean(a.album || a.name || a.title),
+        artist: clean(a.artist),
+        artwork: a.hts_img || a.img || a.pic || undefined,
+        description: clean(String(a.info || '').replace(/<[^>]+>/g, '')),
+        date: a.pub ? String(a.pub).slice(0, 10) : undefined,
+        worksNum: toInt(a.musiccnt || a.songnum, 0),
+        src: 'kw',
+        mid: String(a.albumid),
+        artistMid: String(a.artistid || ''),
+    }));
+}
+
+async function searchKwArtist(query, page) {
+    const d = await kwSearch(query, 'artist', page);
+    const list = d.abslist || [];
+    return list
+        .filter((a) => a && a.ARTISTID)
+        .map((a) => ({
+            id: 'kw_artist_' + a.ARTISTID,
+            name: clean(a.ARTIST),
+            avatar: a.ARTISTPIC || undefined,
+            worksNum: toInt(a.SONGNUM, 0),
+            src: 'kw',
+            mid: String(a.ARTISTID),
+        }));
+}
+
+async function searchKwPlaylist(query, page) {
+    const d = await kwSearch(query, 'playlist', page);
+    const list = d.abslist || [];
+    return list
+        .filter((a) => a && a.DC_TARGETID)
+        .map((a) => ({
+            id: 'kw_playlist_' + a.DC_TARGETID,
+            title: clean(a.name || a.NAME || a.title),
+            artist: clean(a.nick || a.userName || ''),
+            artwork: a.hts_pic || undefined,
+            description: clean(String(a.intro || '').slice(0, 120)),
+            worksNum: toInt(a.total, 0),
+            src: 'kw',
+            mid: String(a.DC_TARGETID),
+        }));
+}
+
+function mapKwSong(it) {
+    if (!it) return null;
+    // 搜索/专辑接口用 DC_TARGETID 或 MUSICRID，歌单接口用 id
+    const raw = it.DC_TARGETID || it.rid || it.id || it.MUSICRID || it.musicrid;
+    if (!raw) return null;
+    const rid = String(raw).replace(/^MUSIC_/i, '');
+    const pic = clean(it.web_albumpic_short || it.PICPATH || it.albumpic || it.musicPic || '');
+    return {
+        id: 'kw_' + rid,
+        title: clean(it.SONGNAME || it.songname || it.NAME || it.name || it.displaysongname),
+        artist: clean(it.ARTIST || it.artist || it.FARTIST || it.displayartistname),
+        album: clean(it.ALBUM || it.album || it.displayalbumname),
+        duration: toInt(it.DURATION || it.duration, 0),
+        artwork: pic ? (isHttp(pic) ? pic : 'https://img1.kuwo.cn/star/albumcover/' + pic.replace(/^\/+/, '')) : undefined,
+        src: 'kw',
+        mid: rid,
+    };
+}
+
+async function kwAlbumSongs(album, page) {
+    const mid = album.mid;
+    const url =
+        'http://search.kuwo.cn/r.s?pn=' +
+        (page - 1) +
+        '&rn=10&st=music&albumid=' +
+        encodeURIComponent(mid) +
+        '&rformat=json&encoding=utf8&client=kt&vipver=1&mobi=1';
+    const data = await get(url, { timeout: 7000, headers: { 'User-Agent': UA_M, Referer: 'http://www.kuwo.cn/' }, transformResponse: [(d) => d] });
+    const d = kuwoLoose(data) || {};
+    let list = d.abslist || [];
+
+    // 部分专辑（多为单曲/新专）按 albumid 查不到，退回「按专辑名+歌手搜，再用 ALBUMID 过滤」
+    if (!list.length && page === 1 && album.title) {
+        try {
+            const d2 = await kwSearch(cleanTitle(album.title) + ' ' + (album.artist || ''), 'music', 1, 30);
+            list = (d2.abslist || []).filter((x) => String(x.ALBUMID) === String(mid));
+        } catch (e) {}
+    }
+
+    return {
+        isEnd: list.length < 10,
+        musicList: list.map(mapKwSong).filter(Boolean).map(tagSong),
+        albumItem: page === 1 ? { worksNum: toInt(d.TOTAL, 0) || list.length } : undefined,
+    };
+}
+
+async function kwArtistSongs(mid, page, name) {
+    const url =
+        'http://search.kuwo.cn/r.s?all=' +
+        encodeURIComponent(name || '') +
+        '&ft=music&pn=' +
+        (page - 1) +
+        '&rn=30&artistid=' +
+        encodeURIComponent(mid) +
+        '&rformat=json&encoding=utf8&client=kt&vipver=1&mobi=1';
+    const data = await get(url, { timeout: 7000, headers: { 'User-Agent': UA_M, Referer: 'http://www.kuwo.cn/' }, transformResponse: [(d) => d] });
+    const d = kuwoLoose(data) || {};
+    const list = d.abslist || [];
+    return { isEnd: list.length < 30, data: list.map(mapKwSong).filter(Boolean).map(tagSong) };
+}
+
+async function kwPlaylistSongs(mid, page) {
+    const d = await get(
+        'http://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=' +
+            encodeURIComponent(mid) +
+            '&pn=' +
+            (page - 1) +
+            '&rn=50&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=1',
+        { timeout: 7000, headers: { 'User-Agent': UA_M, Referer: 'http://www.kuwo.cn/' }, transformResponse: [(d) => d] }
+    );
+    const parsed = kuwoLoose(d) || {};
+    const list = parsed.musiclist || [];
+    return {
+        isEnd: list.length < 50,
+        musicList: list.map(mapKwSong).filter(Boolean).map(tagSong),
+        playlistItem: page === 1 ? { worksNum: toInt(parsed.total, 0), description: clean(parsed.info || '') } : undefined,
+    };
+}
+
+/* ---------------- 酷狗 ---------------- */
+
+async function searchKgAlbum(query, page) {
+    const d = await get(
+        'http://mobilecdn.kugou.com/api/v3/search/album?keyword=' + encodeURIComponent(query) + '&page=' + page + '&pagesize=' + PAGE_SIZE + '&showtype=1',
+        { timeout: 7000 }
+    );
+    const list = (d && d.data && d.data.info) || [];
+    return list.map((a) => ({
+        id: 'kg_album_' + a.albumid,
+        title: clean(a.albumname),
+        artist: clean(a.singername),
+        artwork: a.imgurl ? String(a.imgurl).replace('{size}', '480') : undefined,
+        date: a.publishtime ? String(a.publishtime).slice(0, 10) : undefined,
+        worksNum: toInt(a.songcount, 0),
+        src: 'kg',
+        mid: String(a.albumid),
+    }));
+}
+
+async function searchKgArtist(query, page) {
+    const d = await get(
+        'http://mobilecdn.kugou.com/api/v3/search/singer?keyword=' + encodeURIComponent(query) + '&page=' + page + '&pagesize=' + PAGE_SIZE,
+        { timeout: 7000 }
+    );
+    const list = (d && d.data) || [];
+    return (Array.isArray(list) ? list : list.info || []).map((a) => ({
+        id: 'kg_artist_' + a.singerid,
+        name: clean(a.singername),
+        avatar: a.imgurl ? String(a.imgurl).replace('{size}', '480') : undefined,
+        worksNum: toInt(a.songcount, 0),
+        src: 'kg',
+        mid: String(a.singerid),
+    }));
+}
+
+async function searchKgPlaylist(query, page) {
+    const d = await get(
+        'http://mobilecdn.kugou.com/api/v3/search/special?keyword=' + encodeURIComponent(query) + '&page=' + page + '&pagesize=' + PAGE_SIZE + '&showtype=1',
+        { timeout: 7000 }
+    );
+    const list = (d && d.data && d.data.info) || [];
+    return list.map((a) => ({
+        id: 'kg_playlist_' + a.specialid,
+        title: clean(a.specialname),
+        artist: clean(a.nickname || ''),
+        artwork: a.imgurl ? String(a.imgurl).replace('{size}', '480') : undefined,
+        worksNum: toInt(a.songcount, 0),
+        playCount: toInt(a.playcount, 0),
+        src: 'kg',
+        mid: String(a.specialid),
+    }));
+}
+
+// 酷狗这几个详情接口不带 songname/singername，曲名歌手在 filename（"歌手 - 歌名"）里
+function kgSplit(it) {
+    const fn = String(it.filename || '');
+    const idx = fn.indexOf(' - ');
+    return {
+        singer: idx > 0 ? clean(fn.slice(0, idx)) : '',
+        name: idx > 0 ? clean(fn.slice(idx + 3)) : clean(fn),
+    };
+}
+
+function mapKgSong(it) {
+    if (!it || !it.hash) return null;
+    let cover;
+    if (it.trans_param && it.trans_param.union_cover) cover = String(it.trans_param.union_cover).replace('{size}', '480');
+    const sp = kgSplit(it);
+    return {
+        id: 'kg_' + it.hash,
+        title: clean(it.songname || it.songname_original || sp.name),
+        artist: clean(it.singername || sp.singer),
+        album: clean(it.album_name),
+        duration: toInt(it.duration, 0),
+        artwork: cover,
+        src: 'kg',
+        mid: it.hash,
+        hash: it.hash,
+        hash320: it['320hash'] || '',
+        albumId: String(it.album_id || ''),
+        albumAudioId: String(it.album_audio_id || ''),
+    };
+}
+
+async function kgAlbumSongs(mid, page) {
+    const d = await get(
+        'http://mobilecdn.kugou.com/api/v3/album/song?albumid=' + encodeURIComponent(mid) + '&page=' + page + '&pagesize=30&version=9108',
+        { timeout: 7000 }
+    );
+    const info = (d && d.data && d.data.info) || [];
+    return {
+        isEnd: info.length < 30,
+        musicList: info.map(mapKgSong).filter(Boolean).map(tagSong),
+        albumItem: page === 1 ? { worksNum: toInt(d && d.data && d.data.total, 0) } : undefined,
+    };
+}
+
+async function kgArtistSongs(mid, page) {
+    const d = await get(
+        'http://mobilecdn.kugou.com/api/v3/singer/song?singerid=' +
+            encodeURIComponent(mid) +
+            '&page=' +
+            page +
+            '&pagesize=30&version=9108&sort=1',
+        { timeout: 7000 }
+    );
+    const info = (d && d.data && d.data.info) || [];
+    return { isEnd: info.length < 30, data: info.map(mapKgSong).filter(Boolean).map(tagSong) };
+}
+
+async function kgPlaylistSongs(mid, page) {
+    const d = await get(
+        'http://mobilecdn.kugou.com/api/v3/special/song?specialid=' +
+            encodeURIComponent(mid) +
+            '&page=' +
+            page +
+            '&pagesize=30&version=9108',
+        { timeout: 7000 }
+    );
+    const info = (d && d.data && d.data.info) || [];
+    return {
+        isEnd: info.length < 30,
+        musicList: info.map(mapKgSong).filter(Boolean).map(tagSong),
+        playlistItem: page === 1 ? { worksNum: toInt(d && d.data && d.data.total, 0) } : undefined,
+    };
+}
+
+/* ---------------- 咪咕 ---------------- */
+
+async function mgSearchRaw(query, sw, page) {
+    const d = await get(
+        'https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do?text=' +
+            encodeURIComponent(query) +
+            '&pageNo=' +
+            page +
+            '&pageSize=' +
+            PAGE_SIZE +
+            '&isCorrect=1&isCopyright=1&searchSwitch=' +
+            encodeURIComponent(JSON.stringify(sw)),
+        { timeout: 7000, headers: { 'User-Agent': UA_M, Referer: 'https://app.c.nf.migu.cn/' } }
+    );
+    return d || {};
+}
+
+async function searchMgAlbum(query, page) {
+    const d = await mgSearchRaw(query, { song: 0, album: 1, singer: 0, tagSong: 0, mvSong: 0, bestShow: 0 }, page);
+    const list = (d.albumResultData && d.albumResultData.result) || [];
+    return list.map((a) => {
+        const img = (a.imgItems || [])[0];
+        return {
+            id: 'mg_album_' + a.id,
+            title: clean(a.name),
+            artist: clean(a.singer),
+            artwork: img && img.img ? img.img : undefined,
+            date: a.publishDate ? String(a.publishDate).slice(0, 10) : undefined,
+            description: clean(String(a.desc || '').slice(0, 120)),
+            src: 'mg',
+            mid: String(a.id),
+        };
+    });
+}
+
+async function searchMgArtist(query, page) {
+    const d = await mgSearchRaw(query, { song: 0, album: 0, singer: 1, tagSong: 0, mvSong: 0, bestShow: 0 }, page);
+    const list = (d.singerResultData && d.singerResultData.result) || [];
+    return list.map((a) => {
+        const img = (a.imgItems || [])[0];
+        return {
+            id: 'mg_artist_' + a.id,
+            name: clean(a.name),
+            avatar: img && img.img ? img.img : undefined,
+            worksNum: toInt(a.songCount, 0),
+            src: 'mg',
+            mid: String(a.id),
+            singerName: clean(a.name),
+        };
+    });
+}
+
+// 咪咕的专辑/歌手详情接口已下线（299996），用搜索接口按名重建
+async function mgAlbumSongs(album) {
+    const raw = clean(album.title || '');
+    const base = raw.split(/[（(]/)[0].trim();
+    const d = await mgSearchRaw(base + ' ' + (album.artist || ''), { song: 1, album: 0, singer: 0, tagSong: 0, mvSong: 0, bestShow: 0 }, 1);
+    const list = (d.songResultData && d.songResultData.result) || [];
+    const want = normText(base);
+    const songs = list
+        .filter((it) => {
+            const al = normText((it.albums && it.albums[0] && it.albums[0].name) || '');
+            return al && (al === want || al.indexOf(want) >= 0 || want.indexOf(al) >= 0);
+        })
+        .map(mapMgSong)
+        .filter(Boolean)
+        .map(tagSong);
+    return { isEnd: true, musicList: songs, albumItem: { worksNum: songs.length } };
+}
+
+async function mgArtistSongs(artist, page) {
+    const name = clean(artist.name || artist.singerName || '');
+    const d = await mgSearchRaw(name, { song: 1, album: 0, singer: 0, tagSong: 0, mvSong: 0, bestShow: 0 }, page);
+    const list = (d.songResultData && d.songResultData.result) || [];
+    const want = normText(name);
+    const songs = list
+        .filter((it) => {
+            const names = (it.singers || []).map((x) => normText(x.name));
+            return names.some((n) => n === want || n.indexOf(want) >= 0 || want.indexOf(n) >= 0);
+        })
+        .map(mapMgSong)
+        .filter(Boolean)
+        .map(tagSong);
+    return { isEnd: list.length < PAGE_SIZE, data: songs };
+}
+
+function mapMgSong(it) {
+    if (!it || !(it.copyrightId || it.id)) return null;
+    const img = (it.imgItems || []).find((x) => x && x.imgSizeType === '03') || (it.imgItems || [])[0];
+    let duration = 0;
+    const rf = (it.rateFormats || []).concat(it.newRateFormats || []);
+    const pq = rf.find((x) => x && x.formatType === 'PQ' && Number(x.size) > 0);
+    if (pq) duration = Math.round((Number(pq.size) * 8) / 128000);
+    return {
+        id: 'mg_' + (it.copyrightId || it.id),
+        title: clean(it.name),
+        artist: Array.isArray(it.singers) ? it.singers.map((a) => a && a.name).filter(Boolean).join(' / ') : '',
+        album: clean((it.albums && it.albums[0] && it.albums[0].name) || ''),
+        duration,
+        artwork: img && img.img ? img.img : undefined,
+        src: 'mg',
+        mid: String(it.copyrightId || it.id),
+        lyricUrl: it.lyricUrl || '',
+    };
+}
+
+/* ---------------- 分类型聚合 ---------------- */
+
+const SEARCH_BY_TYPE = {
+    album: [
+        ['tx', searchTxAlbum],
+        ['wy', searchWyAlbum],
+        ['kw', searchKwAlbum],
+        ['kg', searchKgAlbum],
+        ['mg', searchMgAlbum],
+    ],
+    artist: [
+        ['tx', searchTxArtist],
+        ['wy', searchWyArtist],
+        ['kw', searchKwArtist],
+        ['kg', searchKgArtist],
+        ['mg', searchMgArtist],
+    ],
+    playlist: [
+        ['wy', searchWyPlaylist],
+        ['kw', searchKwPlaylist],
+        ['kg', searchKgPlaylist],
+    ],
+};
 
 const POOLS = {
     // 顺序 = 2026-12-03 实测（出链 + 字节数合理 + 延迟）从优到劣；
@@ -1468,7 +2120,7 @@ function toCtx(item, quality, deadline) {
     return {
         mid: String(item.mid || ''),
         hash: String(item.hash || item.mid || ''),
-        name: item.title || '',
+        name: baseTitle(item),
         singer: item.artist || '',
         albumId: String(item.albumId || ''),
         duration: Number(item.duration) || 0,
@@ -1479,24 +2131,47 @@ function toCtx(item, quality, deadline) {
 
 module.exports = {
     platform: '泽晞音乐源',
-    version: '1.0.0',
+    version: '1.1.0',
     author: 'IrisCode',
     description:
         '移植自 [杰翔音乐源](https://github.com/haonanren118/jiexiang-Music-Source) v2.4.8。\n\n' +
         '聚合 QQ音乐 / 网易云 / 酷我 / 酷狗 / 咪咕 五平台，每平台一条多后端优先级池：' +
         '并发竞价、自动降级音质与后端、拦截试听片段、失败兜底到酷狗同曲。',
     srcUrl: 'https://raw.githubusercontent.com/shawun2026/zx-Music-Source/main/zx-musicfree.js',
-    supportedSearchType: ['music'],
+    supportedSearchType: ['music', 'album', 'artist', 'playlist'],
     userVariables: [
         { key: 'tx_cookie', name: 'QQ音乐 Cookie', hint: '可选。填 uin/skey 等，解锁会员音质；不填也能播普通音质' },
         { key: 'wy_cookie', name: '网易云 Cookie', hint: '可选。填 MUSIC_U，解锁会员音质' },
     ],
 
     async search(query, page, type) {
-        if (type !== 'music') return { isEnd: true, data: [] };
         const p = Math.max(1, Number(page) || 1);
+
+        // 单曲
+        if (type === 'music' || !type) {
+            const results = await Promise.all(
+                SEARCHERS.map(([src, fn]) =>
+                    fn(query, p).then(
+                        (v) => ({ src, ok: true, v: v.map(tagSong) }),
+                        () => ({ src, ok: false, v: [] })
+                    )
+                )
+            );
+            const buckets = results.filter((r) => r.ok && r.v.length).map((r) => r.v);
+            if (!buckets.length) {
+                if (results.every((r) => !r.ok)) throw new Error('全部平台搜索失败');
+                return { isEnd: true, data: [] };
+            }
+            const okOnes = results.filter((r) => r.ok);
+            const isEnd = okOnes.length === 0 || p >= 10 || okOnes.every((r) => r.v.length < PAGE_SIZE);
+            return { isEnd, data: interleave(buckets) };
+        }
+
+        // 专辑 / 歌手 / 歌单
+        const group = SEARCH_BY_TYPE[type];
+        if (!group) return { isEnd: true, data: [] };
         const results = await Promise.all(
-            SEARCHERS.map(([src, fn]) =>
+            group.map(([src, fn]) =>
                 fn(query, p).then(
                     (v) => ({ src, ok: true, v }),
                     () => ({ src, ok: false, v: [] })
@@ -1508,29 +2183,83 @@ module.exports = {
             if (results.every((r) => !r.ok)) throw new Error('全部平台搜索失败');
             return { isEnd: true, data: [] };
         }
-        // 轮转交错，五平台均匀混排（同页去重）
-        const data = [];
-        const seen = {};
-        let i = 0;
-        let added = true;
-        while (added) {
-            added = false;
-            for (const b of buckets) {
-                if (i < b.length) {
-                    const it = b[i];
-                    added = true;
-                    if (it && it.id && !seen[it.id]) {
-                        seen[it.id] = 1;
-                        data.push(it);
-                    }
-                }
-            }
-            i += 1;
-        }
-        // 只要还有平台翻得出整页就继续；有平台挂掉不影响翻页
         const okOnes = results.filter((r) => r.ok);
-        const isEnd = okOnes.length === 0 || p >= 10 || okOnes.every((r) => r.v.length < PAGE_SIZE);
-        return { isEnd, data };
+        const isEnd = p >= 10 || okOnes.every((r) => r.v.length < PAGE_SIZE);
+        return { isEnd, data: interleave(buckets) };
+    },
+
+    async getAlbumInfo(albumItem, page) {
+        const src = albumItem && albumItem.src;
+        const p = Math.max(1, Number(page) || 1);
+        const mid = albumItem && albumItem.mid;
+        let r = null;
+        try {
+            if (src === 'tx') r = await txAlbumSongs(mid, p);
+            else if (src === 'wy') r = await wyAlbumSongs(mid, p);
+            else if (src === 'kw') r = await kwAlbumSongs(albumItem, p);
+            else if (src === 'kg') r = await kgAlbumSongs(mid, p);
+            else if (src === 'mg') r = await mgAlbumSongs(albumItem);
+        } catch (e) {
+            throw new Error('获取专辑失败: ' + e.message);
+        }
+        if (!r) return { isEnd: true, musicList: [] };
+        const out = { isEnd: !!r.isEnd, musicList: r.musicList || [] };
+        if (r.albumItem) out.albumItem = r.albumItem;
+        return out;
+    },
+
+    async getArtistWorks(artistItem, page, type) {
+        const src = artistItem && artistItem.src;
+        const p = Math.max(1, Number(page) || 1);
+        const mid = artistItem && artistItem.mid;
+
+        // 歌手页的「专辑」标签：用该平台的专辑搜索按歌手名过滤
+        if (type === 'album') {
+            const fn = { tx: searchTxAlbum, wy: searchWyAlbum, kw: searchKwAlbum, kg: searchKgAlbum, mg: searchMgAlbum }[src];
+            if (!fn) return { isEnd: true, data: [] };
+            try {
+                const list = await fn(artistItem.name || '', p);
+                const want = normText(artistItem.name || '');
+                const data = list.filter((a) => {
+                    const n = normText(a.artist);
+                    return n && (n.indexOf(want) >= 0 || want.indexOf(n) >= 0);
+                });
+                return { isEnd: list.length < PAGE_SIZE, data };
+            } catch (e) {
+                return { isEnd: true, data: [] };
+            }
+        }
+
+        let r = null;
+        try {
+            if (src === 'tx') r = await txArtistSongs(mid, p);
+            else if (src === 'wy') r = await wyArtistSongs(mid, p);
+            else if (src === 'kw') r = await kwArtistSongs(mid, p, artistItem.name);
+            else if (src === 'kg') r = await kgArtistSongs(mid, p);
+            else if (src === 'mg') r = await mgArtistSongs(artistItem, p);
+        } catch (e) {
+            throw new Error('获取歌手作品失败: ' + e.message);
+        }
+        if (!r) return { isEnd: true, data: [] };
+        return { isEnd: !!r.isEnd, data: r.data || [] };
+    },
+
+    async getPlaylistInfo(playlistItem, page) {
+        const src = playlistItem && playlistItem.src;
+        const p = Math.max(1, Number(page) || 1);
+        const mid = playlistItem && playlistItem.mid;
+        let r = null;
+        try {
+            if (src === 'wy') r = await wyPlaylistSongs(mid, p);
+            else if (src === 'kw') r = await kwPlaylistSongs(mid, p);
+            else if (src === 'kg') r = await kgPlaylistSongs(mid, p);
+        } catch (e) {
+            throw new Error('获取歌单失败: ' + e.message);
+        }
+        if (!r) return { isEnd: true, musicList: [] };
+        const out = { isEnd: !!r.isEnd, musicList: r.musicList || [] };
+        if (r.playlistItem) out.playlistItem = r.playlistItem;
+        return out;
     },
 
     async getMediaSource(musicItem, quality) {
